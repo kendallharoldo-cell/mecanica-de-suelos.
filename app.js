@@ -538,33 +538,167 @@ function construirTarjetaResumenHoras(registros, periodo, empleados) {
 
 function calcularResumenHoras(asistencia) {
   const jornada = asistencia.jornada || {};
-  const ordinarias = convertirDuracionHoras(jornada.horasOrdinarias) ?? calcularDuracionEntreMarcas(
+  const ordinariasCalculadas = calcularHorasOrdinariasEntreMarcas(
     asistencia.fecha,
     asistencia.hora,
     jornada.fechaSalida || asistencia.fecha,
     jornada.horaSalida
   );
-  const extrasCalculadas = calcularDuracionEntreMarcas(
-    jornada.fechaEntradaExtra || asistencia.fecha,
-    jornada.horaEntradaExtra,
-    jornada.fechaSalidaExtra || jornada.fechaEntradaExtra || asistencia.fecha,
-    jornada.horaSalidaExtra
+  const tieneEntradaExtra = Boolean(jornada.horaEntradaExtra);
+  const tieneSalidaExtra = Boolean(jornada.horaSalidaExtra);
+  const extrasMarcadas = tieneEntradaExtra && tieneSalidaExtra
+    ? calcularDuracionEntreMarcas(
+        jornada.fechaEntradaExtra || asistencia.fecha,
+        jornada.horaEntradaExtra,
+        jornada.fechaSalidaExtra || jornada.fechaEntradaExtra || asistencia.fecha,
+        jornada.horaSalidaExtra
+      )
+    : null;
+  const extrasAntesDeSiete = calcularHorasExtrasAntesDeSiete(
+    asistencia.fecha,
+    asistencia.hora,
+    jornada.fechaSalida || asistencia.fecha,
+    jornada.horaSalida
   );
-  const extras = convertirDuracionHoras(jornada.horasExtras) ?? extrasCalculadas ?? 0;
-  const totalInformado = convertirDuracionHoras(jornada.horasTotales);
-  const total = totalInformado ?? (ordinarias !== null || extrasCalculadas !== null || jornada.horasExtras != null
-    ? (ordinarias || 0) + extras
-    : null);
-  return { ordinarias, extras, total };
+  const extraAutomatica = extrasAntesDeSiete !== null ? extrasAntesDeSiete : 0;
+  const extraMarcada = extrasMarcadas !== null ? extrasMarcadas : 0;
+  const extras = extraAutomatica + extraMarcada;
+  const ordinarias = ordinariasCalculadas;
+  const total = ordinarias !== null ? ordinarias + extras : null;
+  return { ordinarias, extras, extraAutomatica, extraMarcada, total };
 }
 
 function calcularDuracionEntreMarcas(fechaInicio, horaInicio, fechaFin, horaFin) {
   if (!fechaInicio || !horaInicio || !fechaFin || !horaFin) return null;
-  const inicio = new Date(`${fechaInicio}T${horaInicio}`);
-  let fin = new Date(`${fechaFin}T${horaFin}`);
-  if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime())) return null;
-  if (fin < inicio) fin = new Date(fin.getTime() + 24 * 60 * 60 * 1000);
-  return (fin - inicio) / (60 * 60 * 1000);
+  const inicio = convertirMarcaFechaHora(fechaInicio, horaInicio);
+  const fin = convertirMarcaFechaHora(fechaFin, horaFin);
+  if (!inicio || !fin) return null;
+
+  let diferenciaMinutos = fin.totalMinutosDesdeEpoca - inicio.totalMinutosDesdeEpoca;
+  if (inicio.diasDesdeEpoca === fin.diasDesdeEpoca && diferenciaMinutos < 0) {
+    diferenciaMinutos += 24 * 60;
+  }
+  if (diferenciaMinutos < 0) return null;
+  return diferenciaMinutos / 60;
+}
+
+function calcularHorasOrdinariasEntreMarcas(fechaInicio, horaInicio, fechaFin, horaFin) {
+  if (!fechaInicio || !horaInicio || !fechaFin || !horaFin) return null;
+  const inicio = convertirMarcaFechaHora(fechaInicio, horaInicio);
+  const fin = convertirMarcaFechaHora(fechaFin, horaFin);
+  if (!inicio || !fin) return null;
+
+  let diferenciaMinutos = fin.totalMinutosDesdeEpoca - inicio.totalMinutosDesdeEpoca;
+  if (inicio.diasDesdeEpoca === fin.diasDesdeEpoca && diferenciaMinutos < 0) {
+    diferenciaMinutos += 24 * 60;
+  }
+  if (diferenciaMinutos < 0) return null;
+
+  const inicioMinutos = inicio.totalMinutosDesdeEpoca;
+  const finMinutos = inicioMinutos + diferenciaMinutos;
+  let minutosOrdinarios = 0;
+
+  let dia = Math.floor(inicioMinutos / 1440);
+  while (dia * 1440 <= finMinutos) {
+    const inicioOrdinario = dia * 1440 + 7 * 60;
+    const finOrdinario = dia * 1440 + 16 * 60;
+    minutosOrdinarios += Math.max(
+      0,
+      Math.min(finMinutos, finOrdinario) - Math.max(inicioMinutos, inicioOrdinario)
+    );
+    dia++;
+  }
+  return minutosOrdinarios / 60;
+}
+
+function calcularHorasExtrasAntesDeSiete(fechaInicio, horaInicio, fechaFin, horaFin) {
+  if (!fechaInicio || !horaInicio || !fechaFin || !horaFin) return null;
+  const inicio = convertirMarcaFechaHora(fechaInicio, horaInicio);
+  const fin = convertirMarcaFechaHora(fechaFin, horaFin);
+  if (!inicio || !fin) return null;
+
+  let diferenciaMinutos = fin.totalMinutosDesdeEpoca - inicio.totalMinutosDesdeEpoca;
+  if (inicio.diasDesdeEpoca === fin.diasDesdeEpoca && diferenciaMinutos < 0) {
+    diferenciaMinutos += 24 * 60;
+  }
+  if (diferenciaMinutos < 0) return null;
+
+  const inicioMinutos = inicio.totalMinutosDesdeEpoca;
+  const finMinutos = inicioMinutos + diferenciaMinutos;
+  let minutosExtras = 0;
+
+  let dia = Math.floor(inicioMinutos / 1440);
+  while (dia * 1440 <= finMinutos) {
+    const inicioExtra = dia * 1440;
+    const finExtra = dia * 1440 + 7 * 60;
+    minutosExtras += Math.max(
+      0,
+      Math.min(finMinutos, finExtra) - Math.max(inicioMinutos, inicioExtra)
+    );
+    dia++;
+  }
+  return minutosExtras / 60;
+}
+
+function convertirMarcaFechaHora(fecha, hora) {
+  let fechaISO = fecha instanceof Date
+    ? `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`
+    : String(fecha).trim();
+
+  const coincidenciaFecha = /^(\d{4})-(\d{2})-(\d{2})/.exec(fechaISO);
+  if (!coincidenciaFecha) return null;
+
+  const horaTexto = hora instanceof Date
+    ? `${String(hora.getHours()).padStart(2, '0')}:${String(hora.getMinutes()).padStart(2, '0')}:${String(hora.getSeconds()).padStart(2, '0')}`
+    : String(hora).trim();
+
+  const minutosHora = convertirHoraAMinutos(horaTexto);
+  if (minutosHora === null) return null;
+
+  const [, anio, mes, dia] = coincidenciaFecha;
+  const diasDesdeEpoca = Math.floor(Date.UTC(Number(anio), Number(mes) - 1, Number(dia)) / 86400000);
+  const fechaValida = new Date(Date.UTC(Number(anio), Number(mes) - 1, Number(dia)));
+  if (
+    fechaValida.getUTCFullYear() !== Number(anio)
+    || fechaValida.getUTCMonth() !== Number(mes) - 1
+    || fechaValida.getUTCDate() !== Number(dia)
+  ) return null;
+  return {
+    diasDesdeEpoca,
+    totalMinutosDesdeEpoca: diasDesdeEpoca * 1440 + minutosHora
+  };
+}
+
+function convertirHoraAMinutos(valor) {
+  if (valor instanceof Date && !Number.isNaN(valor.getTime())) {
+    return valor.getHours() * 60 + valor.getMinutes();
+  }
+  if (typeof valor === 'number' && valor >= 0 && valor < 1) {
+    const totalSegundos = Math.round(valor * 24 * 60 * 60);
+    return Math.floor(totalSegundos / 60);
+  }
+
+  let texto = String(valor).trim().toUpperCase();
+  const formato12Horas = texto.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/);
+  if (formato12Horas) {
+    let horas = Number(formato12Horas[1]);
+    const minutos = Number(formato12Horas[2]);
+    const periodo = formato12Horas[4];
+    if (horas < 1 || horas > 12 || minutos > 59) return null;
+    if (periodo === 'AM') {
+      horas = horas === 12 ? 0 : horas;
+    } else {
+      horas = horas === 12 ? 12 : horas + 12;
+    }
+    return horas * 60 + minutos;
+  }
+
+  const formato24Horas = texto.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!formato24Horas) return null;
+  const horas = Number(formato24Horas[1]);
+  const minutos = Number(formato24Horas[2]);
+  if (horas > 23 || minutos > 59) return null;
+  return horas * 60 + minutos;
 }
 
 function convertirDuracionHoras(valor) {
@@ -598,8 +732,9 @@ function renderizarResumenJornada(asistencia) {
     <p><span class="text-slate-500">Entrada:</span> <strong class="text-slate-200">${escaparHTML(entrada)}</strong>
       <span class="ml-2 text-slate-500">Salida:</span> <strong class="text-slate-200">${escaparHTML(salida)}</strong></p>
     ${jornada.estado ? `<p><span class="text-slate-500">Estado:</span> ${escaparHTML(jornada.estado)}</p>` : ''}
-    ${entradaExtra || salidaExtra ? `<p><span class="text-amber-400">Extra:</span> ${escaparHTML(jornada.fechaEntradaExtra || '')} ${escaparHTML(entradaExtra || '—')} a ${escaparHTML(jornada.fechaSalidaExtra || '')} ${escaparHTML(salidaExtra || '—')}</p>` : ''}
-    <p class="text-slate-400">Ordinarias ${formatearDuracion(resumen.ordinarias)} · Extras ${formatearDuracion(resumen.extras)}</p>
+    ${entradaExtra || salidaExtra ? `<p><span class="text-amber-400">Marcación extra:</span> Entrada ${escaparHTML(jornada.fechaEntradaExtra || asistencia.fecha || '')} ${escaparHTML(entradaExtra || '—')} · Salida ${escaparHTML(jornada.fechaSalidaExtra || jornada.fechaEntradaExtra || asistencia.fecha || '')} ${escaparHTML(salidaExtra || '—')}</p>` : ''}
+    <p class="text-slate-400">Ordinarias ${formatearDuracion(resumen.ordinarias)}</p>
+    <p class="text-amber-300">Horas extras ${formatearDuracion(resumen.extras)} · Antes de 7:00 ${formatearDuracion(resumen.extraAutomatica)} · Marcadas ${formatearDuracion(resumen.extraMarcada)}</p>
     <p class="font-semibold text-teal-400">Total del día ${formatearDuracion(resumen.total)}</p>
     ${jornada.geolocalizacionSalida ? `<p><span class="text-slate-500">Ubicación salida:</span> ${construirEnlaceGoogleMaps(jornada.geolocalizacionSalida, 'No disponible')}</p>` : ''}
     ${jornada.geolocalizacionEntradaExtra || jornada.geolocalizacionSalidaExtra ? `<p><span class="text-slate-500">Ubicación extra:</span> ${construirEnlaceGoogleMaps(jornada.geolocalizacionEntradaExtra || jornada.geolocalizacionSalidaExtra, 'No disponible')}</p>` : ''}
@@ -1775,7 +1910,7 @@ function esFechaISOValida(valor) {
 }
 
 function convertirHoraImportada(valor) {
-  if (!valor) return '00:00:00';
+  if (valor == null || valor === '') return '';
   if (valor instanceof Date && !Number.isNaN(valor.getTime())) {
     return `${String(valor.getHours()).padStart(2, '0')}:${String(valor.getMinutes()).padStart(2, '0')}:${String(valor.getSeconds()).padStart(2, '0')}`;
   }
@@ -1787,7 +1922,24 @@ function convertirHoraImportada(valor) {
     return `${String(horas).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(segundos).padStart(2, '0')}`;
   }
   const texto = String(valor).trim();
-  return /^\d{1,2}:\d{2}$/.test(texto) ? `${texto}:00` : texto;
+  if (/^\d{1,2}:\d{2}$/.test(texto)) return `${texto}:00`;
+
+  const formato12Horas = texto.toUpperCase().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/);
+  if (formato12Horas) {
+    let horas = Number(formato12Horas[1]);
+    const minutos = formato12Horas[2];
+    const segundos = formato12Horas[3] || '00';
+    const periodo = formato12Horas[4];
+    if (horas >= 1 && horas <= 12) {
+      if (periodo === 'AM') {
+        horas = horas === 12 ? 0 : horas;
+      } else {
+        horas = horas === 12 ? 12 : horas + 12;
+      }
+      return `${String(horas).padStart(2, '0')}:${minutos}:${segundos}`;
+    }
+  }
+  return texto;
 }
 
 function parsearCSV(texto) {
@@ -1923,7 +2075,7 @@ function renderizarHistorialEmpleado() {
   document.getElementById('historial-dias').textContent = metricas.totalDias;
   document.getElementById('historial-puntualidad').textContent = `${metricas.puntualidad}%`;
   document.getElementById('historial-cumplimiento').textContent = `${metricas.cumplimientoPromedio}%`;
-  renderizarResumenHorasEmpleado(estado.asistencias.filter((asistencia) => asistencia.correo === emp.correo));
+  renderizarResumenHorasEmpleado(registrosHistorial);
 
   const tbody = document.getElementById('tabla-historial');
   if (registrosHistorial.length === 0) {
@@ -2271,5 +2423,7 @@ function mostrarToast(mensaje, tipo = 'exito') {
 // ARRANQUE
 // ----------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', iniciar);
+
+
 
 
